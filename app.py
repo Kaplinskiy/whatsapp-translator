@@ -75,12 +75,16 @@ def translate(text: str) -> str:
 def health():
     import os
     t = (os.getenv("WHATSAPP_TOKEN") or "")
+    oai = (os.getenv("OPENAI_API_KEY") or "")
     masked = (t[:6] + "…" + t[-4:]) if len(t) > 12 else f"len={len(t)}"
+    oai_masked = (oai[:3] + "…" + oai[-4:]) if len(oai) > 12 else f"len={len(oai)}"
     return jsonify({
         "ok": True,
         "phone_number_id": PHONE_NUMBER_ID,
         "token_masked": masked,
-        "token_len": len(t)
+        "token_len": len(t),
+        "openai_key_masked": oai_masked,
+        "openai_key_len": len(oai)
     }), 200
 
 @app.route("/webhook", methods=["GET"])
