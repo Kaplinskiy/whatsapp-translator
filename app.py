@@ -152,7 +152,6 @@ def incoming():
             return "ok", 200
 
         msg = msgs[0]
-                msg = msgs[0]
         from_wa = msg["from"]
         app.logger.info(f"Incoming type={msg.get('type')} text={msg.get('text',{})}")
 
