@@ -96,6 +96,34 @@ def verify():
         return challenge, 200
     return "forbidden", 403
 
+@app.route("/graphcheck", methods=["GET"])
+def graphcheck():
+    import os, requests
+    t = (os.getenv("WHATSAPP_TOKEN") or "").strip()
+    url = f"https://graph.facebook.com/v23.0/{PHONE_NUMBER_ID}"
+    r = requests.get(url,
+                     params={"fields":"display_phone_number"},
+                     headers={"Authorization": f"Bearer {t}"},
+                     timeout=20)
+    return jsonify({"status": r.status_code, "body": r.text[:400]}), r.status_code
+
+
+@app.route("/selftest", methods=["POST", "GET"])
+def selftest():
+    """Пробная отправка сообщения на твой номер (972504537508) прямо с Render"""
+    import os, requests
+    t = (os.getenv("WHATSAPP_TOKEN") or "").strip()
+    url = f"https://graph.facebook.com/v23.0/{PHONE_NUMBER_ID}/messages"
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": "972504537508",
+        "text": {"body": "Self-test: Render → WhatsApp ✅"}
+    }
+    r = requests.post(url,
+                      headers={"Authorization": f"Bearer {t}", "Content-Type": "application/json"},
+                      json=payload,
+                      timeout=20)
+    return jsonify({"status": r.status_code, "body": r.text[:400]}), r.status_code
 
 @app.route("/webhook", methods=["POST"])
 def incoming():
