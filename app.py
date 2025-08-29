@@ -23,8 +23,10 @@ _last_seen = {}  # {from: (timestamp, last_text)}
 
 def wa_send_text(to: str, text: str):
     """Отправка сообщения обратно в WhatsApp"""
+    import os
+    token = (os.getenv("WHATSAPP_TOKEN") or "").strip()  # читаем актуальный токен из ENV каждый раз
     headers = {
-        "Authorization": f"Bearer {WHATSAPP_TOKEN}",
+        "Authorization": f"Bearer {token}",
         "Content-Type": "application/json"
     }
     payload = {
@@ -33,7 +35,7 @@ def wa_send_text(to: str, text: str):
         "text": {"body": text}
     }
     r = requests.post(WA_API, headers=headers, json=payload, timeout=20)
-    app.logger.info(f"WA send → {to}: {r.status_code} {r.text}")
+    app.logger.info(f"WA send → {to}: {r.status_code} {r.text[:200]}")
     r.raise_for_status()
 
 
@@ -69,6 +71,17 @@ def translate(text: str) -> str:
     out = data.get("output_text") or data["output"][0]["content"][0]["text"]
     return out.strip()
 
+@app.route("/health", methods=["GET"])
+def health():
+    import os
+    t = (os.getenv("WHATSAPP_TOKEN") or "")
+    masked = (t[:6] + "…" + t[-4:]) if len(t) > 12 else f"len={len(t)}"
+    return jsonify({
+        "ok": True,
+        "phone_number_id": PHONE_NUMBER_ID,
+        "token_masked": masked,
+        "token_len": len(t)
+    }), 200
 
 @app.route("/webhook", methods=["GET"])
 def verify():
@@ -137,7 +150,21 @@ def incoming():
     return "ok", 200
 
 
+def sanity_check():
+    import os
+    t = (os.getenv("WHATSAPP_TOKEN") or "")
+    try:
+        url = f"https://graph.facebook.com/v23.0/{PHONE_NUMBER_ID}"
+        r = requests.get(url,
+                         params={"fields":"display_phone_number"},
+                         headers={"Authorization": f"Bearer {t}"},
+                         timeout=20)
+        app.logger.info(f"[SANITY] token_len={len(t)} GET {url} → {r.status_code} {r.text[:120]}")
+    except Exception as e:
+        app.logger.error(f"[SANITY] failed: {e}")
+
 if __name__ == "__main__":
     print("VERIFY_TOKEN from env:", repr(VERIFY_TOKEN))
+    sanity_check()
     port = int(os.getenv("PORT", 5000))
     app.run(host="0.0.0.0", port=port, debug=True)
