@@ -87,6 +87,16 @@ def health():
         "openai_key_len": len(oai)
     }), 200
 
+@app.route("/aitest", methods=["GET"])
+def aitest():
+    try:
+        sample = "שלום עולם"  # должно перевестись на русский
+        out = translate(sample)
+        return jsonify({"ok": True, "input": sample, "output": out}), 200
+    except Exception as e:
+        import traceback
+        return jsonify({"ok": False, "error": str(e), "trace": traceback.format_exc()}), 500
+
 @app.route("/webhook", methods=["GET"])
 def verify():
     """Верификация вебхука при подключении в Meta"""
