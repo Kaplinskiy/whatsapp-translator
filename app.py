@@ -15,7 +15,7 @@ OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "test123")
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 
-WA_API = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
+WA_API = f"https://graph.facebook.com/v23.0/{PHONE_NUMBER_ID}/messages"
 
 # Короткая память для анти-спама
 _last_seen = {}  # {from: (timestamp, last_text)}
