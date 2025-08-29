@@ -152,28 +152,32 @@ def incoming():
             return "ok", 200
 
         msg = msgs[0]
+                msg = msgs[0]
         from_wa = msg["from"]
+        app.logger.info(f"Incoming type={msg.get('type')} text={msg.get('text',{})}")
 
-        # троттлинг — не чаще 1 сообщения в 2 сек
-        now = time.time()
-        last = _last_seen.get(from_wa, (0, None))
-        if now - last[0] < 2:
-            app.logger.info("Rate-limited")
-            return "ok", 200
-
+        # ТОЛЬКО текст поддерживаем
         if msg.get("type") != "text":
             wa_send_text(from_wa, "Пока поддерживаю только текстовые сообщения 🙏")
-            _last_seen[from_wa] = (now, None)
+            _last_seen[from_wa] = (time.time(), None)
             return "ok", 200
 
-        text = msg["text"]["body"].strip()
-        if last[1] and last[1] == text and (now - last[0] < 10):
-            app.logger.info("Duplicate-suppressed")
+        text = (msg.get("text", {}) or {}).get("body", "").strip()
+        if not text:
+            wa_send_text(from_wa, "Получил пустое сообщение 🤔 Отправь, пожалуйста, обычный текст.")
+            _last_seen[from_wa] = (time.time(), None)
             return "ok", 200
 
-        translated = translate(text)
+        try:
+            translated = translate(text)
+        except Exception as e:
+            app.logger.exception(f"Translate failed: {e}")
+            wa_send_text(from_wa, "Упс, не смог перевести сообщение. Попробуй ещё раз.")
+            _last_seen[from_wa] = (time.time(), text)
+            return "ok", 200
+
         wa_send_text(from_wa, translated)
-        _last_seen[from_wa] = (now, text)
+        _last_seen[from_wa] = (time.time(), text)
 
     except Exception as e:
         app.logger.exception(f"Handler error: {e}")
