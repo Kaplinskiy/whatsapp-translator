@@ -1,0 +1,143 @@
+import os
+import time
+import requests
+from flask import Flask, request, jsonify
+from dotenv import load_dotenv
+
+# Загружаем переменные из .env
+load_dotenv()
+
+app = Flask(__name__)
+
+WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN")
+PHONE_NUMBER_ID = os.getenv("PHONE_NUMBER_ID")
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "test123")
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+
+WA_API = f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages"
+
+# Короткая память для анти-спама
+_last_seen = {}  # {from: (timestamp, last_text)}
+
+
+def wa_send_text(to: str, text: str):
+    """Отправка сообщения обратно в WhatsApp"""
+    headers = {
+        "Authorization": f"Bearer {WHATSAPP_TOKEN}",
+        "Content-Type": "application/json"
+    }
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": to,
+        "text": {"body": text}
+    }
+    r = requests.post(WA_API, headers=headers, json=payload, timeout=20)
+    app.logger.info(f"WA send → {to}: {r.status_code} {r.text}")
+    r.raise_for_status()
+
+
+def _looks_hebrew(s: str) -> bool:
+    return any('\u0590' <= ch <= '\u05FF' for ch in s)
+
+
+def translate(text: str) -> str:
+    """Перевод через OpenAI"""
+    target = "Russian" if _looks_hebrew(text) else "Hebrew"
+    system = (
+        "You are a precise, context-aware translator. "
+        "Output ONLY the translation, no explanations. "
+        "Preserve names, emojis, punctuation, line breaks, links and formatting."
+    )
+    user = f"Translate into {target}:\n{text}"
+
+    headers = {
+        "Authorization": f"Bearer {OPENAI_API_KEY}",
+        "Content-Type": "application/json"
+    }
+    body = {
+        "model": OPENAI_MODEL,
+        "input": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user}
+        ]
+    }
+    r = requests.post("https://api.openai.com/v1/responses",
+                      headers=headers, json=body, timeout=30)
+    r.raise_for_status()
+    data = r.json()
+    out = data.get("output_text") or data["output"][0]["content"][0]["text"]
+    return out.strip()
+
+
+@app.route("/webhook", methods=["GET"])
+def verify():
+    """Верификация вебхука при подключении в Meta"""
+    mode = request.args.get("hub.mode", "")
+    token = (request.args.get("hub.verify_token") or "").strip()
+    challenge = request.args.get("hub.challenge", "")
+
+    app.logger.info(f"VERIFY TRY mode={mode}, token={repr(token)}, env={repr(VERIFY_TOKEN)}")
+
+    if mode == "subscribe" and token == VERIFY_TOKEN:
+        return challenge, 200
+    return "forbidden", 403
+
+
+@app.route("/webhook", methods=["POST"])
+def incoming():
+    """Обработка входящих сообщений"""
+    payload = request.get_json(silent=True) or {}
+    app.logger.info(f"Incoming: {payload}")
+
+    try:
+        changes = payload["entry"][0]["changes"][0]["value"]
+        msgs = changes.get("messages", [])
+        if not msgs:
+            return "ok", 200
+
+        msg = msgs[0]
+        from_wa = msg["from"]
+
+        # троттлинг — не чаще 1 сообщения в 2 сек
+        now = time.time()
+        last = _last_seen.get(from_wa, (0, None))
+        if now - last[0] < 2:
+            app.logger.info("Rate-limited")
+            return "ok", 200
+
+        if msg.get("type") != "text":
+            wa_send_text(from_wa, "Пока поддерживаю только текстовые сообщения 🙏")
+            _last_seen[from_wa] = (now, None)
+            return "ok", 200
+
+        text = msg["text"]["body"].strip()
+        if last[1] and last[1] == text and (now - last[0] < 10):
+            app.logger.info("Duplicate-suppressed")
+            return "ok", 200
+
+        translated = translate(text)
+        wa_send_text(from_wa, translated)
+        _last_seen[from_wa] = (now, text)
+
+    except Exception as e:
+        app.logger.exception(f"Handler error: {e}")
+        try:
+            from_wa = (
+                payload.get("entry", [{}])[0]
+                .get("changes", [{}])[0]
+                .get("value", {})
+                .get("messages", [{}])[0]
+                .get("from")
+            )
+            if from_wa:
+                wa_send_text(from_wa, "Упс, ошибка при обработке. Попробуйте ещё раз 🙏")
+        except Exception:
+            pass
+    return "ok", 200
+
+
+if __name__ == "__main__":
+    print("VERIFY_TOKEN from env:", repr(VERIFY_TOKEN))
+    port = int(os.getenv("PORT", 5000))
+    app.run(host="0.0.0.0", port=port, debug=True)
